@@ -4,7 +4,7 @@
 [![PyPI version](https://img.shields.io/pypi/v/xiaohongshu-cli.svg)](https://pypi.org/project/xiaohongshu-cli/)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.10-blue.svg)](https://pypi.org/project/xiaohongshu-cli/)
 
-A CLI for Xiaohongshu (小红书) — search, read, interact, and post via reverse-engineered API 📕
+A terminal-first Xiaohongshu (小红书 / RedNote) CLI for humans and AI agents — search, read, comment, interact, and publish via reverse-engineered API with structured YAML/JSON output and browser cookie auth 📕. Install: `uv tool install xiaohongshu-cli`.
 
 <table>
   <tr>
