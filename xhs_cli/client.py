@@ -37,15 +37,8 @@ from .signing import build_get_uri, sign_main_api
 logger = logging.getLogger(__name__)
 
 
-class XhsClient(
-    ReadingEndpointsMixin,
-    InteractionEndpointsMixin,
-    CreatorEndpointsMixin,
-    SocialEndpointsMixin,
-    NotificationEndpointsMixin,
-    AuthEndpointsMixin,
-):
-    """Xiaohongshu API client with automatic signing, rate limiting, and retry."""
+class _Transport:
+    """Shared HTTP operations used by the endpoint mixins."""
 
     def __init__(
         self,
@@ -170,7 +163,7 @@ class XhsClient(
                     wait = (2 ** attempt) + random.uniform(0, 1)
                     logger.warning(
                         "HTTP %d from %s, retrying in %.1fs (attempt %d/%d)",
-                        resp.status_code, url[:80], wait, attempt + 1, self._max_retries,
+                        resp.status_code, url.partition("?")[0], wait, attempt + 1, self._max_retries,
                     )
                     time.sleep(wait)
                     continue
@@ -180,7 +173,7 @@ class XhsClient(
                 wait = (2 ** attempt) + random.uniform(0, 1)
                 logger.warning(
                     "Network error: %s, retrying in %.1fs (attempt %d/%d)",
-                    exc, wait, attempt + 1, self._max_retries,
+                    type(exc).__name__, wait, attempt + 1, self._max_retries,
                 )
                 time.sleep(wait)
 
@@ -196,7 +189,7 @@ class XhsClient(
         sign_headers = sign_main_api("GET", uri, self.cookies, params=params)
         full_uri = build_get_uri(uri, params)
         url = f"{EDITH_HOST}{full_uri}"
-        logger.debug("GET %s", url)
+        logger.debug("GET %s", uri)
         resp = self._request_with_retry("GET", url, headers={**self._base_headers(), **sign_headers})
         return self._handle_response(resp)
 
@@ -222,7 +215,7 @@ class XhsClient(
     def _creator_get(
         self,
         uri: str,
-        params: dict[str, str | int] | None = None,
+        params: dict[str, str | int | list[str]] | None = None,
     ) -> Any:
         full_uri = build_get_uri(uri, params)
         sign = sign_creator(f"url={full_uri}", None, self.cookies["a1"])
@@ -254,3 +247,15 @@ class XhsClient(
         body = json.dumps(data, separators=(",", ":"), ensure_ascii=False)
         resp = self._request_with_retry("POST", url, headers=headers, content=body)
         return self._handle_response(resp)
+
+
+class XhsClient(
+    ReadingEndpointsMixin,
+    InteractionEndpointsMixin,
+    CreatorEndpointsMixin,
+    SocialEndpointsMixin,
+    NotificationEndpointsMixin,
+    AuthEndpointsMixin,
+    _Transport,
+):
+    """Xiaohongshu API client with automatic signing, rate limiting, and retry."""

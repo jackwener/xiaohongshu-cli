@@ -11,7 +11,7 @@ import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from .constants import CREATOR_HOST, HOME_URL, UPLOAD_HOST, USER_AGENT
 from .cookies import (
@@ -23,6 +23,12 @@ from .cookies import (
 )
 from .exceptions import NeedVerifyError, UnsupportedOperationError, XhsApiError
 from .html_parser import extract_note_from_html
+
+# At runtime XhsClient supplies the transport once, after the endpoint mixins.
+if TYPE_CHECKING:
+    from .client import _Transport
+else:
+    _Transport = object
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +197,7 @@ def get_search_session_stats() -> dict[str, Any]:
         }
 
 
-class ReadingEndpointsMixin:
+class ReadingEndpointsMixin(_Transport):
     """Read-only note, profile, and discovery endpoints."""
 
     def _search_request_id(self) -> str:
@@ -481,7 +487,7 @@ class ReadingEndpointsMixin:
         })
 
 
-class InteractionEndpointsMixin:
+class InteractionEndpointsMixin(_Transport):
     """Mutating note interaction endpoints."""
 
     def post_comment(self, note_id: str, content: str) -> dict[str, Any]:
@@ -518,7 +524,7 @@ class InteractionEndpointsMixin:
         })
 
 
-class CreatorEndpointsMixin:
+class CreatorEndpointsMixin(_Transport):
     """Creator platform search, upload, and publishing endpoints."""
 
     def search_topics(self, keyword: str) -> dict[str, Any]:
@@ -628,7 +634,7 @@ class CreatorEndpointsMixin:
         })
 
 
-class SocialEndpointsMixin:
+class SocialEndpointsMixin(_Transport):
     """Social graph and saved-content endpoints."""
 
     def follow_user(self, user_id: str) -> dict[str, Any]:
@@ -652,7 +658,7 @@ class SocialEndpointsMixin:
         })
 
 
-class NotificationEndpointsMixin:
+class NotificationEndpointsMixin(_Transport):
     """Notification and unread-count endpoints."""
 
     def get_unread_count(self) -> dict[str, Any]:
@@ -677,7 +683,7 @@ class NotificationEndpointsMixin:
         })
 
 
-class AuthEndpointsMixin:
+class AuthEndpointsMixin(_Transport):
     """Authentication-specific endpoints."""
 
     def login_activate(self) -> dict[str, Any]:
