@@ -5,7 +5,7 @@ Thin adapter over the xhshow library, configured for macOS/Chrome.
 Maintains a persistent SessionManager for realistic session simulation.
 
 Public API (unchanged from previous implementation):
-  - sign_main_api(method, uri, cookies, ...) -> dict of 5 headers
+  - sign_main_api(method, uri, cookies, ...) -> dict of request headers
   - build_get_uri(uri, params) -> str
   - extract_uri(url) -> str
 """
