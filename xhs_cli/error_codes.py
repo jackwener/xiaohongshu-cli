@@ -32,6 +32,11 @@ def error_code_for_exception(exc: Exception) -> str:
             "ip_blocked",
             "signature_error",
             "unsupported_operation",
+            "invalid_input",
+            "browser_unavailable",
+            "cancelled",
+            "io_error",
+            "timeout",
             "api_error",
         }:
             return str(exc.code)

@@ -26,7 +26,7 @@ A terminal-first Xiaohongshu (小红书 / RedNote) CLI for humans and AI agents 
 
 ## Features
 
-- 🔐 **Auth** — auto-extract browser cookies, QR code login, status check, whoami
+- 🔐 **Auth** — browser login, terminal QR, optional browser assistance, status check, whoami
 - 🔍 **Search** — notes by keyword, user search, topic search
 - 📖 **Reading** — note detail, comments, sub-comments, user profiles
 - 🔢 **Short-index navigation** — open recent list results with `xhs read 1` or `xhs comments 1`
@@ -72,8 +72,9 @@ uv sync
 
 ```bash
 # ─── Auth ─────────────────────────────────────────
-xhs login                             # Extract cookies from browser
-xhs login --qrcode                    # Browser-assisted QR login, scan in terminal
+xhs login                             # Verify a local browser account
+xhs login --browser                   # Sign in on the official page and confirm in the terminal
+xhs login --qrcode                    # Scan with the Xiaohongshu app
 xhs status                            # Check login status
 xhs whoami                            # Detailed profile (fans, likes, etc)
 xhs whoami --json                     # Structured JSON envelope
@@ -155,19 +156,13 @@ xhs notifications --type connections   # 新增关注 notifications
 
 ## Authentication
 
-xiaohongshu-cli supports multiple authentication methods:
+Run `xhs login --browser` to open the official login page in your system browser. After signing in, return to the terminal and confirm. Use `xhs login` to verify an existing local browser login, or `xhs login --cookie-source firefox` to select a browser explicitly. Verify the returned account if you use several profiles.
 
-1. **Saved cookies** — loads from `~/.xiaohongshu-cli/cookies.json`
-2. **Browser cookies** — auto-detects installed browsers and extracts cookies (supports Chrome, Arc, Edge, Firefox, Safari, Brave, Chromium, Opera, Vivaldi, and more)
-3. **QR code login** — browser-assisted login with terminal QR output (`xhs login --qrcode`)
+For terminal QR login, run `xhs login --qrcode`. Scan with the Xiaohongshu app and confirm on your phone. The wait defaults to 240 seconds and accepts `--timeout 1` through `--timeout 900`. Prompts and private QR codes go to stderr. Only the verified result or an error goes to stdout with `--json` or `--yaml`.
 
-`xhs login` automatically tries all installed browsers and uses the first one with valid cookies.
-Use `--cookie-source <browser>` to specify a browser explicitly, or `--qrcode` for browser-assisted QR login.
-Other authenticated commands automatically retry once with fresh browser cookies when the saved session has expired.
+Terminal QR works without a graphical desktop. The optional browser-assisted flow is selected only when a display, Camoufox and its browser binary are available. To enable it in a virtual environment, install `pip install 'xiaohongshu-cli[browser]'` and run `python -m camoufox fetch` in the same environment. Login never downloads a browser. If Xiaohongshu requests verification, complete it on the official site.
 
-### Cookie TTL
-
-Saved cookies are valid for **7 days** by default. After that, the client automatically attempts to refresh from the browser. If browser extraction fails, the existing cookies are used with a warning.
+A non-guest account must be verified before saving to `~/.xiaohongshu-cli/cookies.json`. A failed login preserves the previous account. Commands normally use the saved login and can refresh from a browser after seven days or on expiry. `xhs logout` clears the CLI login and stops automatic sign-in until a new login succeeds. Your browser stays signed in.
 
 ### Short-Index Navigation
 
@@ -325,7 +320,7 @@ The built-in Gaussian jitter delay (~1-1.5s between requests) is intentional to 
 
 ## 功能特性
 
-- 🔐 **认证** — 自动提取浏览器 Cookie，browser-assisted 二维码扫码登录，状态检查，用户信息
+- 🔐 **认证** — 浏览器登录、终端扫码、可选浏览器辅助扫码，状态检查，用户信息
 - 🔍 **搜索** — 按关键词搜索笔记、用户、话题
 - 📖 **阅读** — 笔记详情、评论、子评论、用户主页
 - 📰 **发现** — 推荐 Feed、按分类浏览热门
@@ -368,8 +363,9 @@ uv sync
 
 ```bash
 # 认证
-xhs login                             # 从浏览器提取 Cookie
-xhs login --qrcode                    # browser-assisted 二维码扫码登录（终端显示二维码）
+xhs login                             # 验证本机浏览器账号
+xhs login --browser                   # 打开官方登录页，完成后回终端确认
+xhs login --qrcode                    # 用小红书 App 扫码并确认
 xhs status                            # 检查登录状态
 xhs whoami                            # 查看用户资料
 xhs logout                            # 清除缓存的 Cookie
@@ -437,15 +433,13 @@ xhs notifications --type connections   # 新增关注通知
 
 ## 认证策略
 
-xiaohongshu-cli 支持多种认证方式：
+用 `xhs login --browser` 打开小红书官方登录页，登录后回到终端确认。已在本机浏览器登录时可直接运行 `xhs login`。多个账号可用 `xhs login --cookie-source firefox` 指定浏览器并核对返回的账号。
 
-1. **已保存 Cookie** — 从 `~/.xiaohongshu-cli/cookies.json` 加载
-2. **浏览器 Cookie** — 自动检测已安装浏览器并提取（支持 Chrome、Arc、Edge、Firefox、Safari、Brave、Chromium、Opera、Vivaldi 等）
-3. **二维码扫码登录** — browser-assisted 登录，终端显示二维码，用小红书 App 扫码（`xhs login --qrcode`）
+用 `xhs login --qrcode` 在终端显示二维码，使用小红书 App 扫码并确认。默认等待 240 秒，可用 `--timeout` 调整到 1–900 秒。二维码和提示写入标准错误，请勿转发或记录二维码。`--json` 和 `--yaml` 的标准输出只包含验证结果或错误。
 
-Cookie 保存后有效期 **7 天**，超时后自动尝试从浏览器刷新。
+无图形界面也可用终端扫码。只有在有桌面、已安装 Camoufox 和浏览器程序时，才会优先使用浏览器辅助扫码。需要这个可选功能时，在同一个虚拟环境依次执行 `pip install 'xiaohongshu-cli[browser]'` 和 `python -m camoufox fetch`。登录命令不会自动下载浏览器。遇到平台验证，请在官方页面完成。
 
-`xhs login` 会自动尝试所有已安装浏览器，使用第一个有有效 Cookie 的浏览器。也可用 `--cookie-source <browser>` 指定浏览器，或 `--qrcode` 使用 browser-assisted 二维码登录。其他需认证命令在 session 过期时会自动重试一次。
+CLI 验证为非游客账号后才会写入 `~/.xiaohongshu-cli/cookies.json`，登录失败保留原账号。一般命令会优先使用本地登录，超过 7 天或会话失效时可从浏览器刷新。`xhs logout` 只清除 CLI 登录，并暂停自动登录，直到下一次主动登录成功。
 
 ## 常见问题
 

@@ -28,7 +28,7 @@ def normalize_xhs_user_payload(info: dict[str, Any]) -> dict[str, object]:
         "red_id": basic.get("red_id") or info.get("red_id", ""),
         "ip_location": basic.get("ip_location") or info.get("ip_location", ""),
         "desc": basic.get("desc") or info.get("desc", ""),
-        "guest": bool(info.get("guest", False)),
+        "guest": bool(info.get("guest") or basic.get("guest")),
     }
 
 

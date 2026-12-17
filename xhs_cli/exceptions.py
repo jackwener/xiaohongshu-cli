@@ -10,6 +10,10 @@ class XhsApiError(Exception):
         self.response = response
 
 
+class LoginError(XhsApiError):
+    """A local, user-facing sign-in error with no upstream response data."""
+
+
 class NeedVerifyError(XhsApiError):
     """Raised when XHS requires captcha verification."""
 

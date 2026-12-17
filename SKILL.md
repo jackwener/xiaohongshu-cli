@@ -15,7 +15,7 @@ tags:
 # xiaohongshu-cli — Xiaohongshu CLI Tool
 
 **Binary:** `xhs`
-**Credentials:** browser cookies (auto-extracted) or browser-assisted QR login (`--qrcode`)
+**Credentials:** verified local browser login or terminal QR confirmation
 
 ## Setup
 
@@ -31,42 +31,18 @@ uv tool upgrade xiaohongshu-cli
 
 ## Authentication
 
-**IMPORTANT FOR AGENTS**: Before executing ANY xhs command, check if credentials exist first. Do NOT assume cookies are configured.
-
-### Step 0: Check if already authenticated
+Check `xhs status --json`. If sign-in is required, let the user choose how to sign in locally.
 
 ```bash
-xhs status --yaml >/dev/null && echo "AUTH_OK" || echo "AUTH_NEEDED"
+xhs login                              # Verify the existing browser login
+xhs login --cookie-source firefox      # Choose a browser
+xhs login --browser                    # Official page and terminal confirmation
+xhs login --qrcode --timeout 240       # Scan and confirm in the app
+xhs whoami --json                      # Check the verified identity
+xhs logout                             # Disconnect the CLI only
 ```
 
-If `AUTH_OK`, skip to [Command Reference](#command-reference).
-If `AUTH_NEEDED`, proceed to Step 1. Prefer `--qrcode` when browser cookie extraction is unavailable but launching a browser is acceptable.
-
-### Step 1: Guide user to authenticate
-
-Ensure user is logged into xiaohongshu.com in any browser supported by [browser_cookie3](https://github.com/borisbabic/browser_cookie3). Supported browsers: Chrome, Arc, Edge, Firefox, Safari, Brave, Chromium, Opera, Opera GX, Vivaldi, LibreWolf, Lynx, w3m. Then:
-
-```bash
-xhs login                              # auto-detect browser with valid cookies
-xhs login --cookie-source arc          # specify browser explicitly
-xhs login --qrcode                     # browser-assisted QR login with terminal QR output
-```
-
-Verify with:
-
-```bash
-xhs status
-xhs whoami
-```
-
-### Step 2: Handle common auth issues
-
-| Symptom | Agent action |
-|---------|-------------|
-| `NoCookieError: No 'a1' cookie found` | Guide user to login to xiaohongshu.com in browser |
-| `NeedVerifyError: Captcha required` | Ask user to open browser, complete captcha, then retry |
-| `IpBlockedError: IP blocked` | Suggest switching network (hotspot/VPN) |
-| `SessionExpiredError` | Run `xhs login` to refresh cookies |
+Keep QR codes, one-time URLs and credentials private. For `verification_required`, let the user complete verification on the official site. Never retry a challenge automatically. A guest profile cannot complete sign-in.
 
 ## Agent Defaults
 
@@ -131,7 +107,8 @@ Payloads live under `.data`.
 | Command | Description |
 |---------|-------------|
 | `xhs login` | Extract cookies from browser (auto-detect) |
-| `xhs login --qrcode` | Browser-assisted QR login — terminal QR output, browser completes login |
+| `xhs login --qrcode` | Scan in the terminal and confirm in the app |
+| `xhs login --browser` | Open the official page and confirm in the terminal |
 | `xhs status` | Check authentication status |
 | `xhs logout` | Clear cached cookies |
 | `xhs whoami` | Show current user profile |
@@ -196,13 +173,7 @@ xhs hot -c travel --yaml
 
 ### QR code login
 
-```bash
-# When browser cookie extraction is not available
-xhs login --qrcode
-# → Launches a browser-assisted login flow
-# → Renders QR in terminal using Unicode half-blocks
-# → Scan with Xiaohongshu app → confirm → export cookies
-```
+`xhs login --qrcode` works in a terminal. A local graphical session with the optional `browser` extra and a provisioned Camoufox binary can use browser assistance. The CLI verifies a matching user ID before saving the login.
 
 ### URL to insights pipeline
 

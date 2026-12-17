@@ -12,15 +12,20 @@ Supports two backends:
 from __future__ import annotations
 
 import logging
+import os
 import random
-import subprocess
 import sys
 import time
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any
+from urllib.parse import urlsplit
+
+import click
 
 from .client import XhsClient
 from .cookies import save_cookies
-from .exceptions import NeedVerifyError, XhsApiError
+from .exceptions import LoginError, NeedVerifyError, XhsApiError
+from .login import verify_login
 
 logger = logging.getLogger(__name__)
 
@@ -57,12 +62,12 @@ class BrowserQrLoginUnavailable(XhsApiError):
     """Raised when the browser-assisted QR backend cannot be started."""
 
 
-def _emit_status(on_status: callable[[str], None] | None, msg: str) -> None:
-    """Send a status message to the callback or stdout."""
+def _emit_status(on_status: Callable[[str], None] | None, msg: str) -> None:
+    """Send a status message to the callback or stderr."""
     if on_status:
         on_status(msg)
     else:
-        print(msg)
+        click.echo(msg, err=True)
 
 
 def _apply_session_cookies(client: XhsClient, payload: dict[str, Any]) -> None:
@@ -100,7 +105,7 @@ def _build_saved_cookies(a1: str, webid: str, payload: dict[str, Any]) -> dict[s
     return cookies
 
 
-def _normalize_browser_cookies(raw_cookies: list[dict[str, Any]]) -> dict[str, str]:
+def _normalize_browser_cookies(raw_cookies: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     """Convert Playwright cookies into the local persisted cookie shape."""
     cookies: dict[str, str] = {}
     for entry in raw_cookies:
@@ -111,7 +116,7 @@ def _normalize_browser_cookies(raw_cookies: list[dict[str, Any]]) -> dict[str, s
             continue
         if name not in BROWSER_EXPORT_COOKIE_NAMES:
             continue
-        if not isinstance(domain, str) or "xiaohongshu.com" not in domain:
+        if not isinstance(domain, str) or not (domain == "xiaohongshu.com" or domain.endswith(".xiaohongshu.com")):
             continue
         cookies[name] = value
     return cookies
@@ -125,14 +130,24 @@ def _unwrap_browser_response_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _login_response(response: Any, endpoint: str, method: str) -> bool:
+    """Limit the optional browser flow to first-party HTTPS responses."""
+    url = urlsplit(response.url)
+    return (
+        url.scheme == "https" and url.hostname is not None
+        and (url.hostname == "xiaohongshu.com" or url.hostname.endswith(".xiaohongshu.com"))
+        and url.path == endpoint and response.request.method == method
+    )
+
+
 def _browser_response_payload(response: Any) -> dict[str, Any]:
     """Decode a browser response body as JSON and unwrap the common envelope."""
     try:
         data = response.json()
-    except Exception as exc:
-        raise XhsApiError(f"Browser response from {response.url} was not valid JSON.") from exc
+    except Exception:
+        raise LoginError("Unexpected browser response during sign-in.") from None
     if not isinstance(data, dict):
-        raise XhsApiError(f"Browser response from {response.url} returned unexpected payload: {data!r}")
+        raise LoginError("Unexpected browser response during sign-in.")
     return _unwrap_browser_response_payload(data)
 
 
@@ -145,39 +160,7 @@ def _raise_for_browser_response(response: Any) -> None:
             verify_uuid=response.headers.get("verifyuuid", "unknown"),
         )
     if status and status >= 400:
-        try:
-            body = response.text()
-        except Exception:
-            body = "<unavailable>"
-        raise XhsApiError(
-            f"Browser-assisted QR completion failed: HTTP {status} body={body[:300]}"
-        )
-
-
-def _wait_for_browser_login_settled(page: Any) -> None:
-    """Wait briefly for the browser session and post-login page state to stabilize."""
-    try:
-        page.wait_for_url("**/explore*", timeout=5_000)
-    except Exception:
-        logger.debug("Browser-assisted QR login did not navigate to /explore before timeout")
-
-    try:
-        response = page.wait_for_response(
-            lambda resp: "/api/sns/web/v2/user/me" in resp.url and resp.request.method == "GET",
-            timeout=5_000,
-        )
-    except Exception:
-        logger.debug("Browser-assisted QR login did not observe a post-login user/me response before timeout")
-        return
-
-    try:
-        payload = _browser_response_payload(response)
-    except Exception as exc:
-        logger.debug("Failed to parse browser user/me response after QR login: %s", exc)
-        return
-
-    if bool(payload.get("guest", False)):
-        logger.debug("Browser-assisted QR login settled with guest=true in user/me payload: %s", payload)
+        raise LoginError(f"Browser-assisted QR completion failed (HTTP {status}).")
 
 
 def _resolved_user_id(info: dict[str, object]) -> str:
@@ -195,62 +178,6 @@ def _resolved_user_id(info: dict[str, object]) -> str:
     if info.get("userid"):
         return str(info["userid"])
     return ""
-
-
-def _complete_confirmed_session(
-    client: XhsClient,
-    qr_id: str,
-    code: str,
-    confirmed_user_id: str,
-    *,
-    retries: int = 5,
-    wait_s: float = 1.0,
-) -> dict[str, object]:
-    """Finalize QR login after confirmation until the session switches users."""
-    last_data: dict[str, object] = {}
-    last_self_info_user_id = ""
-    for attempt in range(retries):
-        completion_data = client.complete_qr_login(qr_id, code)
-        _apply_session_cookies(client, completion_data)
-        last_data = completion_data
-        completed_user_id = _resolved_user_id(completion_data)
-        self_info_user_id = ""
-        try:
-            self_info_user_id = _resolved_user_id(client.get_self_info())
-            last_self_info_user_id = self_info_user_id
-        except Exception as exc:
-            logger.debug(
-                "QR post-confirm self info check failed attempt=%d: %s",
-                attempt + 1,
-                exc,
-            )
-        logger.debug(
-            "QR post-confirm completion attempt=%d confirmed_user_id=%s "
-            "completion_user_id=%s self_info_user_id=%s cookies=%s data=%s",
-            attempt + 1,
-            confirmed_user_id,
-            completed_user_id,
-            self_info_user_id,
-            {
-                "web_session": client.cookies.get("web_session"),
-                "web_session_sec": client.cookies.get("web_session_sec"),
-            },
-            completion_data,
-        )
-        if completed_user_id and completed_user_id == confirmed_user_id:
-            return completion_data
-        if self_info_user_id and self_info_user_id == confirmed_user_id:
-            return completion_data
-        if attempt + 1 < retries:
-            time.sleep(wait_s)
-
-    raise XhsApiError(
-        "QR login confirmed, but completion never returned the confirmed user session. "
-        f"expected={confirmed_user_id} "
-        f"completion_user={_resolved_user_id(last_data) or 'unknown'} "
-        f"self_info_user={last_self_info_user_id or 'unknown'} "
-        f"completion_data={last_data}"
-    )
 
 
 def _generate_a1() -> str:
@@ -306,41 +233,27 @@ def _display_qr_in_terminal(data: str) -> bool:
     qr.make(fit=True)
 
     modules = qr.get_matrix()
-    print(_render_qr_half_blocks(modules))
+    click.echo(_render_qr_half_blocks(modules), err=True)
     return True
 
 
 def _ensure_camoufox_ready() -> None:
     """Validate that the Camoufox package and browser binary are available."""
+    if sys.platform.startswith("linux") and not (os.getenv("DISPLAY") or os.getenv("WAYLAND_DISPLAY")):
+        raise BrowserQrLoginUnavailable("No graphical display available.")
     try:
-        import camoufox  # noqa: F401
-    except ImportError as exc:
-        raise BrowserQrLoginUnavailable(
-            "Browser-assisted QR login requires the `camoufox` package."
-        ) from exc
+        from camoufox.pkgman import camoufox_path
 
-    try:
-        result = subprocess.run(
-            [sys.executable, "-m", "camoufox", "path"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise BrowserQrLoginUnavailable(
-            "Unable to validate the Camoufox browser installation."
-        ) from exc
-
-    if result.returncode != 0 or not result.stdout.strip():
-        raise BrowserQrLoginUnavailable(
-            "Camoufox browser runtime is missing. Run `python -m camoufox fetch` first."
-        )
+        camoufox_path(download_if_missing=False)
+    except Exception as exc:
+        raise BrowserQrLoginUnavailable("Optional browser runtime is unavailable.") from exc
 
 
 def _browser_assisted_qrcode_login(
     *,
-    on_status: callable[[str], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
     timeout_s: int = POLL_TIMEOUT_S,
+    on_verified: Callable[[dict[str, object]], None] | None = None,
 ) -> dict[str, str]:
     """Log in by letting a real browser complete the QR flow, then export cookies."""
     _ensure_camoufox_ready()
@@ -353,6 +266,7 @@ def _browser_assisted_qrcode_login(
         ) from exc
 
     state = {"last_status": -1}
+    confirmed_id = ""
 
     _emit_status(on_status, "🔑 Starting browser-assisted QR login...")
 
@@ -360,16 +274,19 @@ def _browser_assisted_qrcode_login(
         page = browser.new_page()
 
         def _handle_response(response) -> None:
-            url = response.url
-            if QR_USERINFO_ENDPOINT not in url:
+            nonlocal confirmed_id
+            if not _login_response(response, QR_USERINFO_ENDPOINT, "POST"):
                 return
             try:
                 payload = _unwrap_browser_response_payload(response.json())
-            except Exception as exc:
-                logger.debug("Failed to parse browser QR poll response: %s", exc)
+            except Exception:
+                logger.debug("Unable to parse QR poll response")
                 return
 
-            code_status = int(payload.get("codeStatus", -1))
+            try:
+                code_status = int(payload.get("codeStatus", -1))
+            except (TypeError, ValueError):
+                return
             if code_status == state["last_status"]:
                 return
             state["last_status"] = code_status
@@ -377,46 +294,45 @@ def _browser_assisted_qrcode_login(
             if code_status == QR_SCANNED:
                 _emit_status(on_status, "📲 Scanned! Waiting for confirmation...")
             elif code_status == QR_CONFIRMED:
-                _emit_status(on_status, "✅ Login confirmed!")
+                confirmed_id = str(payload.get("userId") or "")
+                _emit_status(on_status, "Scan confirmed. Verifying account…")
 
         page.on("response", _handle_response)
 
         try:
             with page.expect_response(
-                lambda response: QR_CREATE_ENDPOINT in response.url and response.request.method == "POST",
+                lambda response: _login_response(response, QR_CREATE_ENDPOINT, "POST"),
                 timeout=20_000,
             ) as qr_response_info:
                 page.goto(LOGIN_URL, wait_until="domcontentloaded")
         except Exception as exc:
-            raise XhsApiError("Failed to load Xiaohongshu login page in Camoufox.") from exc
+            raise LoginError("Failed to load Xiaohongshu login page in Camoufox.") from exc
 
+        _raise_for_browser_response(qr_response_info.value)
         qr_payload = _browser_response_payload(qr_response_info.value)
         qr_url = str(qr_payload.get("url", "")).strip()
         if not qr_url:
-            raise XhsApiError(f"Browser-assisted QR login did not expose a QR URL: {qr_payload}")
+            raise LoginError("No QR code was provided by the login page.")
 
         _emit_status(on_status, "\n📱 Scan the QR code below with the Xiaohongshu app:\n")
         if not _display_qr_in_terminal(qr_url):
-            _emit_status(on_status, "⚠️  Install 'qrcode' for terminal rendering: pip install qrcode")
-            _emit_status(on_status, f"QR URL: {qr_url}")
+            raise LoginError("Unable to render the QR code. Try xhs login --browser.")
         _emit_status(on_status, "\n⏳ Waiting for QR code scan...")
 
         try:
             with page.expect_response(
-                lambda response: QR_STATUS_ENDPOINT in response.url and response.request.method == "GET",
+                lambda response: _login_response(response, QR_STATUS_ENDPOINT, "GET"),
                 timeout=timeout_s * 1000,
             ) as completion_info:
                 pass
         except Exception as exc:
-            raise XhsApiError("QR code login timed out while waiting for browser completion.") from exc
+            raise LoginError("Browser QR login timed out or was closed.", code="timeout") from exc
 
         _raise_for_browser_response(completion_info.value)
         completion_data = _browser_response_payload(completion_info.value)
         login_info = completion_data.get("login_info", {})
         if not isinstance(login_info, dict):
             login_info = {}
-
-        _wait_for_browser_login_settled(page)
 
         cookies = _normalize_browser_cookies(page.context.cookies())
         session = login_info.get("session")
@@ -429,24 +345,27 @@ def _browser_assisted_qrcode_login(
         required = ("a1", "webId", "web_session")
         missing = [name for name in required if not cookies.get(name)]
         if missing:
-            raise XhsApiError(
+            raise LoginError(
                 "Browser-assisted QR login succeeded, but exported cookies were incomplete: "
-                f"missing={', '.join(missing)} completion_data={completion_data}"
+                f"missing={', '.join(missing)}"
             )
 
+        expected_id = confirmed_id or _resolved_user_id(completion_data)
+        if not expected_id:
+            raise LoginError("No account confirmed this QR code.", code="not_authenticated")
+        with XhsClient(cookies) as client:
+            user = verify_login(client, expected_id=expected_id)
         save_cookies(cookies)
-
-        user_id = str(login_info.get("user_id", "")).strip() or _resolved_user_id(completion_data)
-        if user_id:
-            _emit_status(on_status, f"👤 User ID: {user_id}")
-
+        if on_verified:
+            on_verified(user)
         return cookies
 
 
 def _http_qrcode_login(
     *,
-    on_status: callable[[str], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
     timeout_s: int = POLL_TIMEOUT_S,
+    on_verified: Callable[[dict[str, object]], None] | None = None,
 ) -> dict[str, str]:
     """Run the legacy pure-HTTP QR login flow."""
     a1 = _generate_a1()
@@ -459,90 +378,84 @@ def _http_qrcode_login(
         try:
             activate_data = client.login_activate()
             _apply_session_cookies(client, activate_data)
-            guest_session = activate_data.get("session", "")
-            logger.debug(
-                "Initial activate: session=%s user_id=%s",
-                guest_session, activate_data.get("user_id"),
-            )
-        except Exception as exc:
-            logger.debug("Initial activate failed (non-fatal): %s", exc)
+        except NeedVerifyError:
+            raise
+        except XhsApiError:
+            logger.debug("Initial activation unavailable")
 
         qr_data = client.create_qr_login()
         qr_id = qr_data["qr_id"]
         code = qr_data["code"]
         qr_url = qr_data["url"]
 
-        logger.debug("QR created: qr_id=%s, code=%s", qr_id, code)
-
         _emit_status(on_status, "\n📱 Scan the QR code below with the Xiaohongshu app:\n")
         if not _display_qr_in_terminal(qr_url):
-            _emit_status(on_status, "⚠️  Install 'qrcode' for terminal rendering: pip install qrcode")
-            _emit_status(on_status, f"QR URL: {qr_url}")
+            raise LoginError("Unable to render the QR code. Try xhs login --browser.")
         _emit_status(on_status, "\n⏳ Waiting for QR code scan...")
 
-        start = time.time()
+        deadline = time.monotonic() + timeout_s
         last_status = -1
         consecutive_errors = 0
 
-        while (time.time() - start) < timeout_s:
-            time.sleep(POLL_INTERVAL_S)
+        while time.monotonic() < deadline:
+            time.sleep(max(0, min(POLL_INTERVAL_S, deadline - time.monotonic())))
+            if time.monotonic() >= deadline:
+                break
 
             try:
                 status_data = client.check_qr_status(qr_id, code)
-            except Exception as exc:
-                logger.debug("QR status check error: %s", exc)
+            except NeedVerifyError:
+                raise
+            except XhsApiError:
+                logger.debug("QR status check failed")
                 consecutive_errors += 1
                 if consecutive_errors >= 3:
-                    raise XhsApiError(f"QR status polling failed repeatedly: {exc}") from exc
+                    raise LoginError("QR status polling failed repeatedly.") from None
                 continue
             else:
                 consecutive_errors = 0
 
             code_status = status_data.get("codeStatus", -1)
-            logger.debug("QR poll: codeStatus=%s data=%s", code_status, status_data)
 
             if code_status != last_status:
                 last_status = code_status
                 if code_status == QR_SCANNED:
                     _emit_status(on_status, "📲 Scanned! Waiting for confirmation...")
                 elif code_status == QR_CONFIRMED:
-                    _emit_status(on_status, "✅ Login confirmed!")
+                    _emit_status(on_status, "Scan confirmed. Verifying account…")
 
             if code_status == QR_CONFIRMED:
                 confirmed_user_id = status_data.get("userId", "")
                 if not confirmed_user_id:
-                    raise XhsApiError("QR login confirmed but no confirmed userId was returned.")
+                    raise LoginError("QR login confirmed but no confirmed userId was returned.")
 
-                completion_data = _complete_confirmed_session(
-                    client,
-                    qr_id,
-                    code,
-                    confirmed_user_id,
-                )
-                user_id = _resolved_user_id(completion_data) or confirmed_user_id
+                completion_data = client.complete_qr_login(qr_id, code)
+                _apply_session_cookies(client, completion_data)
+                user = verify_login(client, expected_id=str(confirmed_user_id))
+                # Identity verification can refresh the session in the response.
                 cookies = _build_saved_cookies(a1, webid, client.cookies)
+                if not cookies.get("web_session"):
+                    raise LoginError("The phone confirmation did not produce a session.", code="not_authenticated")
                 save_cookies(cookies)
-                _emit_status(on_status, f"👤 User ID: {user_id}")
+                if on_verified:
+                    on_verified(user)
                 return cookies
 
-            elapsed = time.time() - start
-            if int(elapsed) % 30 == 0 and int(elapsed) > 0:
-                _emit_status(on_status, "  Still waiting...")
-
-    raise XhsApiError("QR code login timed out after 4 minutes")
+    raise LoginError(f"QR login timed out after {timeout_s} seconds.", code="timeout")
 
 
 def qrcode_login(
     *,
-    on_status: callable[[str], None] | None = None,
+    on_status: Callable[[str], None] | None = None,
     timeout_s: int = POLL_TIMEOUT_S,
+    on_verified: Callable[[dict[str, object]], None] | None = None,
     prefer_browser_assisted: bool = False,
 ) -> dict[str, str]:
     """Run the QR code login flow."""
     if prefer_browser_assisted:
         try:
-            return _browser_assisted_qrcode_login(on_status=on_status, timeout_s=timeout_s)
+            return _browser_assisted_qrcode_login(on_status=on_status, timeout_s=timeout_s, on_verified=on_verified)
         except BrowserQrLoginUnavailable as exc:
-            logger.info("Browser-assisted QR login unavailable, falling back to HTTP flow: %s", exc)
+            logger.info("Browser-assisted QR login unavailable, using terminal-only flow: %s", exc)
 
-    return _http_qrcode_login(on_status=on_status, timeout_s=timeout_s)
+    return _http_qrcode_login(on_status=on_status, timeout_s=timeout_s, on_verified=on_verified)

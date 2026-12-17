@@ -62,7 +62,8 @@ def cli(ctx, verbose: bool, cookie_source: str):
     ctx.ensure_object(dict)
     ctx.obj["cookie_source"] = cookie_source
 
-    if verbose:
+    # Login requests may contain single-use codes. Keep request tracing off.
+    if verbose and ctx.invoked_subcommand != "login":
         logging.basicConfig(level=logging.DEBUG, format="%(name)s %(message)s")
     else:
         logging.basicConfig(level=logging.WARNING)

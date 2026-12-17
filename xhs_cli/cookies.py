@@ -5,8 +5,10 @@ from __future__ import annotations
 import functools
 import json
 import logging
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from collections import OrderedDict
@@ -30,7 +32,7 @@ NOTE_CONTEXT_TTL_SECONDS = 86400
 def get_config_dir() -> Path:
     """Get or create config directory."""
     config_dir = Path.home() / CONFIG_DIR_NAME
-    config_dir.mkdir(parents=True, exist_ok=True)
+    config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     return config_dir
 
 
@@ -68,14 +70,21 @@ def save_cookies(cookies: dict[str, str]) -> None:
     """Save cookies to local storage with restricted permissions and TTL timestamp."""
     cookie_path = get_cookie_path()
     payload = {**cookies, "saved_at": time.time()}
-    cookie_path.write_text(json.dumps(payload, indent=2))
-    cookie_path.chmod(0o600)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=cookie_path.parent, delete=False)
+    try:
+        with tmp:
+            json.dump(payload, tmp, indent=2)
+        os.replace(tmp.name, cookie_path)
+        cookie_path.with_suffix(".logged-out").unlink(missing_ok=True)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
     logger.debug("Saved cookies to %s", cookie_path)
 
 
 def clear_cookies() -> None:
-    """Remove saved cookies."""
+    """Forget the CLI login and stop automatic sign-in until the next login."""
     cookie_path = get_cookie_path()
+    cookie_path.with_suffix(".logged-out").touch(mode=0o600)
     if cookie_path.exists():
         cookie_path.unlink()
         logger.debug("Cleared cookies from %s", cookie_path)
@@ -479,17 +488,23 @@ def extract_browser_cookies(source: str = "auto") -> tuple[str, dict[str, str]] 
 
 
 def get_cookies(
-    cookie_source: str = "auto", *, force_refresh: bool = False
+    cookie_source: str = "auto", *, force_refresh: bool = False, persist: bool = True
 ) -> tuple[str, dict[str, str]]:
     """
     Multi-strategy cookie acquisition with TTL-based auto-refresh.
 
-    Returns ``(browser_name, cookies)``.
+    Returns ``(browser_name, cookies)``. Use persist=False to verify a login before saving.
 
     1. Load saved cookies (skip if stale > 7 days)
     2. Extract from browser (auto-detect if *cookie_source* is ``"auto"``)
     3. Raise error if all fail
     """
+    # Only an explicit login may request a fresh candidate after logout.
+    if not (force_refresh and not persist) and get_cookie_path().with_suffix(".logged-out").exists():
+        from .exceptions import XhsApiError
+
+        raise XhsApiError("CLI is signed out. Run xhs login.", code="not_authenticated")
+
     # 1. Try saved cookies first
     if not force_refresh:
         saved = load_saved_cookies()
@@ -502,7 +517,8 @@ def get_cookies(
                 )
                 result = extract_browser_cookies(cookie_source)
                 if result:
-                    save_cookies(result[1])
+                    if persist:
+                        save_cookies(result[1])
                     return result
                 logger.warning(
                     "Cookie refresh failed; using existing cookies (age: %d+ days)",
@@ -515,7 +531,8 @@ def get_cookies(
 
     result = extract_browser_cookies(cookie_source)
     if result:
-        save_cookies(result[1])
+        if persist:
+            save_cookies(result[1])
         return result
 
     raise NoCookieError(cookie_source)
