@@ -9,6 +9,12 @@ A terminal-first Xiaohongshu (小红书 / RedNote) CLI for humans and AI agents 
 <table>
   <tr>
     <td width="252" valign="middle">
+      <a href="https://everyinfra.com/app?ref=opencli&amp;sub=xhscli"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/everyinfra-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/everyinfra-logo-light.png"><img src="assets/everyinfra-logo-light.png" width="240" height="80" alt="EveryInfra"></picture></a>
+    </td>
+    <td valign="middle"><b>Sponsored by <a href="https://everyinfra.com/app?ref=opencli&amp;sub=xhscli">EveryInfra</a></b> — Pay-as-you-go REST API and hosted MCP server for 126 platforms, including X/Twitter, Xiaohongshu, TikTok, YouTube, Bilibili and Reddit. From $0.56 per 1,000 calls.</td>
+  </tr>
+  <tr>
+    <td width="252" valign="middle">
       <a href="https://niuproxy.com/?utm_source=OpenCLI&amp;utm_medium=OpenCLI&amp;ref=OpenCLI"><picture><source media="(prefers-color-scheme: dark)" srcset="assets/niuproxy-logo-dark.png"><source media="(prefers-color-scheme: light)" srcset="assets/niuproxy-logo-light.png"><img src="assets/niuproxy-logo-light.png" width="240" height="80" alt="NiuProxy"></picture></a>
     </td>
     <td valign="middle"><b>Sponsored by <a href="https://niuproxy.com/?utm_source=OpenCLI&amp;utm_medium=OpenCLI&amp;ref=OpenCLI">NiuProxy</a></b> — NiuProxy Plus: 100TB $0.20/GB, 10TB $0.25/GB. PAY2: 10% off recharges. Promo: Nov 19–Dec 19, 2026.</td>
