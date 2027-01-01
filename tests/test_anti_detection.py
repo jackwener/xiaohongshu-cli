@@ -38,8 +38,15 @@ class TestSigningHeaders:
     def test_returns_all_required_keys(self):
         cookies = {"a1": "test_a1_12345678901234567890123456789012345678901234"}
         headers = sign_main_api("GET", "/api/test", cookies)
-        expected_keys = {"x-s", "x-s-common", "x-t", "x-b3-traceid", "x-xray-traceid"}
-        assert set(headers.keys()) == expected_keys
+        required_keys = {"x-s", "x-s-common", "x-t", "x-b3-traceid", "x-xray-traceid"}
+        assert required_keys <= set(headers.keys())
+
+    def test_includes_current_xhs_signing_headers(self):
+        cookies = {"a1": "test_a1_12345678901234567890123456789012345678901234"}
+        headers = sign_main_api("GET", "/api/test", cookies)
+        assert {"x-mns", "xy-direction"} <= set(headers.keys())
+        assert headers["x-mns"]
+        assert headers["xy-direction"]
 
     def test_xs_has_xys_prefix(self):
         cookies = {"a1": "test_a1_12345678901234567890123456789012345678901234"}
