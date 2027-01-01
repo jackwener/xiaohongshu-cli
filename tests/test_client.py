@@ -276,3 +276,34 @@ class TestReadingEndpointBehavior:
 
         assert result["items"][0]["note_card"]["title"] == "html-ok"
         assert get_cached_note_context("note-123") == {}
+
+
+class TestSigningHeaderPropagation:
+    def test_main_api_get_sends_current_signing_headers(self, monkeypatch):
+        captured = {}
+
+        def fake_request(self, method, url, **kwargs):
+            captured["method"] = method
+            captured["url"] = url
+            captured["headers"] = kwargs.get("headers", {})
+            return httpx.Response(
+                200,
+                json={"success": True, "data": {"comments": []}},
+                request=httpx.Request(method, url),
+            )
+
+        monkeypatch.setattr(XhsClient, "_request_with_retry", fake_request)
+
+        client = XhsClient({"a1": "a1-cookie", "web_session": "session-cookie"}, request_delay=0)
+        try:
+            result = client._main_api_get(
+                "/api/sns/web/v2/comment/page",
+                {"note_id": "note-123", "xsec_token": "token-abc"},
+            )
+        finally:
+            client.close()
+
+        assert result == {"comments": []}
+        assert captured["method"] == "GET"
+        assert captured["url"].startswith("https://edith.xiaohongshu.com/api/sns/web/v2/comment/page")
+        assert {"x-s", "x-s-common", "x-t", "x-mns", "xy-direction"} <= set(captured["headers"])
